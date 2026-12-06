@@ -3,14 +3,19 @@ import { createRoot } from "react-dom/client";
 import {
   Activity, CalendarDays, Check, ChevronLeft, ChevronRight, Dumbbell,
   Flame, Footprints, Moon, Plus, RotateCcw, Save, Settings2, Target,
-  TrendingUp, Trophy, Upload, Download, X, Zap
+  TrendingUp, Trophy, Upload, Download, X, Zap, LogIn, LogOut
 } from "lucide-react";
 import "./styles.css";
 
 const START = "2026-12-07";
 const TOTAL_DAYS = 75;
-const ACTIVITIES = ["Chest", "Back", "Biceps", "Triceps", "Shoulders", "Legs", "Core / Abs", "Cardio", "Full Body", "Active Recovery", "Rest", "Other"];
+const ACTIVITIES = ["Chest", "Back", "Biceps", "Triceps", "Shoulders", "Legs", "Upper Body", "Lower Body", "Core / Abs", "Cardio", "Full Body", "Active Recovery", "Rest", "Other"];
 const KEY = "fitness75-dashboard-v1";
+const SESSION_KEY = "glowup-arc-user";
+const APP_NAME = "The Glow up Arc";
+const DEFAULT_NAMES = ["FlyingThunderGod", "Dyu's glow up arc"];
+// Usernames allowed to sign in, mapped to the participant they track.
+const USERS = { sasidhar: 0, dyuthi: 1 };
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 const parseISO = (s) => { const [y,m,d] = s.split("-").map(Number); return new Date(y,m-1,d); };
@@ -19,7 +24,7 @@ const dayIndex = (s) => Math.round((parseISO(s)-parseISO(START))/86400000);
 const fmt = (s, opts={ day:"numeric", month:"short", year:"numeric" }) => parseISO(s).toLocaleDateString("en-IN", opts);
 const emptyRecord = () => ({ activities: [], done: false, notes: "" });
 const makeInitial = () => ({
-  names: ["Person 1", "Person 2"],
+  names: [...DEFAULT_NAMES],
   records: [{}, {}],
   weights: [{}, {}],
   createdAt: new Date().toISOString()
@@ -33,13 +38,54 @@ const putRecord = (data, person, day, record) => {
 const isRest = (record) => record.activities.includes("Rest");
 const workoutCount = (record) => record.activities.filter(a => !["Rest","Active Recovery"].includes(a)).length;
 
-function App() {
+// Replace the old placeholder names ("Person 1"/"Person 2") from earlier saves with the new defaults.
+const withDefaultNames = (d) => ({
+  ...d,
+  names: DEFAULT_NAMES.map((n, i) => {
+    const saved = d.names?.[i]?.trim();
+    return !saved || saved === `Person ${i+1}` ? n : saved;
+  })
+});
+
+function Root() {
+  const [user, setUser] = useState(() => {
+    const saved = sessionStorage.getItem(SESSION_KEY);
+    return saved in USERS ? saved : null;
+  });
+  const login = (name) => { sessionStorage.setItem(SESSION_KEY, name); setUser(name); };
+  const logout = () => { sessionStorage.removeItem(SESSION_KEY); setUser(null); };
+  return user ? <App user={user} onLogout={logout}/> : <Login onLogin={login}/>;
+}
+
+function Login({onLogin}) {
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  const submit = (e) => {
+    e.preventDefault();
+    const u = name.trim().toLowerCase();
+    if (u in USERS) onLogin(u);
+    else setError("This username doesn't have access.");
+  };
+  return <div className="login-shell">
+    <form className="login-card" onSubmit={submit}>
+      <div className="brand-icon login-icon"><Dumbbell size={24}/></div>
+      <div className="eyebrow">75-DAY CHALLENGE</div>
+      <h1>{APP_NAME}</h1>
+      <p>Enter your username to continue.</p>
+      <input autoFocus value={name} onChange={e=>{setName(e.target.value); setError("");}} placeholder="Username" autoComplete="username" aria-label="Username"/>
+      {error && <div className="login-error">{error}</div>}
+      <button className="primary-btn" type="submit"><LogIn size={16}/> Log in</button>
+    </form>
+  </div>;
+}
+
+function App({user, onLogout}) {
   const [data, setData] = useState(() => {
-    try { return { ...makeInitial(), ...JSON.parse(localStorage.getItem(KEY) || "{}") }; }
+    try { return withDefaultNames({ ...makeInitial(), ...JSON.parse(localStorage.getItem(KEY) || "{}") }); }
     catch { return makeInitial(); }
   });
   const [selectedDay, setSelectedDay] = useState(0);
-  const [person, setPerson] = useState(0);
+  const [person, setPerson] = useState(USERS[user]);
   const [tab, setTab] = useState("overview");
   const [toast, setToast] = useState("");
   const importRef = useRef(null);
@@ -85,7 +131,7 @@ function App() {
   const exportData = () => {
     const blob = new Blob([JSON.stringify(data,null,2)], {type:"application/json"});
     const url = URL.createObjectURL(blob); const a=document.createElement("a");
-    a.href=url; a.download="75-day-fitness-backup.json"; a.click(); URL.revokeObjectURL(url);
+    a.href=url; a.download="glow-up-arc-backup.json"; a.click(); URL.revokeObjectURL(url);
     setToast("Backup exported");
   };
   const importData = (file) => {
@@ -111,7 +157,7 @@ function App() {
 
   return <div className="app-shell">
     <aside className="sidebar">
-      <div className="brand"><div className="brand-icon"><Dumbbell size={21}/></div><div><b>75 DAY</b><span>FITNESS CHALLENGE</span></div></div>
+      <div className="brand"><div className="brand-icon"><Dumbbell size={21}/></div><div><b>THE GLOW UP ARC</b><span>75 DAY CHALLENGE</span></div></div>
       <div className="side-label">WORKSPACE</div>
       <button className={`nav-item ${tab==="overview"?"active":""}`} onClick={()=>setTab("overview")}><Activity size={18}/> Overview</button>
       <button className={`nav-item ${tab==="tracker"?"active":""}`} onClick={()=>setTab("tracker")}><CalendarDays size={18}/> Daily tracker</button>
@@ -131,7 +177,8 @@ function App() {
           <button className="icon-button" title="Export backup" onClick={exportData}><Download size={17}/></button>
           <button className="icon-button" title="Import backup" onClick={()=>importRef.current?.click()}><Upload size={17}/></button>
           <input ref={importRef} type="file" accept="application/json" hidden onChange={e=>importData(e.target.files?.[0])}/>
-          <div className="avatar">75</div>
+          <div className="avatar" title={`Logged in as ${user}`}>{user[0].toUpperCase()}</div>
+          <button className="icon-button" title="Log out" onClick={onLogout}><LogOut size={17}/></button>
         </div>
       </header>
 
@@ -141,7 +188,7 @@ function App() {
       </section>
 
       <div className="person-switch">
-        {data.names.map((name,p)=><button key={p} className={`person-tab ${person===p?"selected":""}`} onClick={()=>setPerson(p)}><span className={`person-dot dot-${p}`}></span>{name || `Person ${p+1}`}</button>)}
+        {data.names.map((name,p)=><button key={p} className={`person-tab ${person===p?"selected":""}`} onClick={()=>setPerson(p)}><span className={`person-dot dot-${p}`}></span>{name || DEFAULT_NAMES[p]}</button>)}
         <button className="edit-name" onClick={()=>{const n=prompt("Enter participant name",data.names[person]); if(n?.trim()) rename(person,n.trim());}}><Settings2 size={15}/> Edit name</button>
       </div>
 
@@ -149,7 +196,7 @@ function App() {
       {tab==="tracker" && <Tracker person={person} data={data} selectedDay={selectedDay} setSelectedDay={setSelectedDay} updateRecord={updateRecord} toggleActivity={toggleActivity} selectedDate={selectedDate} selectedRecord={selectedRecord} week={week} weekDays={weekDays} setWeight={setWeight}/>}
       {tab==="progress" && <Progress data={data} stats={stats} person={person} setWeight={setWeight}/>}
 
-      <footer className="footer"><span>75 DAY FITNESS CHALLENGE</span><span>Saved automatically in this browser</span><button onClick={reset}><RotateCcw size={13}/> Reset data</button></footer>
+      <footer className="footer"><span>{APP_NAME.toUpperCase()}</span><span>Saved automatically in this browser</span><button onClick={reset}><RotateCcw size={13}/> Reset data</button></footer>
     </main>
     {toast && <div className="toast"><Check size={16}/>{toast}</div>}
   </div>;
@@ -248,4 +295,4 @@ function Progress({data,stats,person,setWeight}) {
   </div>;
 }
 
-createRoot(document.getElementById("root")).render(<App/>);
+createRoot(document.getElementById("root")).render(<Root/>);

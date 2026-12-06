@@ -1,4 +1,4 @@
-# 75-Day Fitness Challenge Dashboard
+# The Glow up Arc
 
 A responsive, desktop-first dashboard for two people to track a 75-day fitness challenge starting **7 December 2026**.
 
