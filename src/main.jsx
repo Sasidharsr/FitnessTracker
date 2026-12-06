@@ -25,7 +25,7 @@ const dayIndex = (s) => Math.round((parseISO(s)-parseISO(START))/86400000);
 const fmt = (s, opts={ day:"numeric", month:"short", year:"numeric" }) => parseISO(s).toLocaleDateString("en-IN", opts);
 // Daily habits tracked alongside the workout. "number" habits are met when value >= target.
 const HABITS = [
-  { key: "water", label: "Water", type: "number", unit: "L", target: 3, step: 0.25, icon: Droplets },
+  { key: "water", label: "Water", type: "number", unit: "L", target: 2, step: 0.25, icon: Droplets },
   { key: "diet", label: "Clean eating", hint: "No cheat meals or junk food", type: "check", icon: Salad },
   { key: "reading", label: "Reading", type: "number", unit: "pages", target: 10, step: 1, icon: BookOpen },
   { key: "sleep", label: "Sleep", type: "number", unit: "hrs", target: 7, step: 0.5, icon: Moon },
