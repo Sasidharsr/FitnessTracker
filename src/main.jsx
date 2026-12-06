@@ -4,7 +4,7 @@ import {
   Activity, CalendarDays, Check, ChevronLeft, ChevronRight, Dumbbell,
   Flame, Footprints, Moon, Plus, RotateCcw, Settings2, Target,
   TrendingUp, Trophy, Upload, Download, LogIn, LogOut,
-  Droplets, Salad, BookOpen, Camera, WineOff, Minus, ListChecks
+  Droplets, Salad, BookOpen, Camera, Brain, Minus, ListChecks
 } from "lucide-react";
 import "./styles.css";
 
@@ -31,7 +31,7 @@ const HABITS = [
   { key: "sleep", label: "Sleep", type: "number", unit: "hrs", target: 7, step: 0.5, icon: Moon },
   { key: "steps", label: "Steps", type: "number", unit: "steps", target: 8000, step: 500, icon: Footprints },
   { key: "photo", label: "Progress photo", hint: "Snap today's progress picture", type: "check", icon: Camera, optional: true },
-  { key: "noAlcohol", label: "No alcohol", hint: "Stayed alcohol-free today", type: "check", icon: WineOff, optional: true },
+  { key: "meditation", label: "Meditation", type: "number", unit: "min", target: 10, step: 5, icon: Brain, optional: true },
 ];
 const emptyHabits = () => Object.fromEntries(HABITS.map(h => [h.key, h.type === "check" ? false : ""]));
 const emptyRecord = () => ({ activities: [], notes: "", habits: emptyHabits() });
