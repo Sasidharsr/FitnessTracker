@@ -4,7 +4,7 @@ import {
   Activity, CalendarDays, Check, ChevronLeft, ChevronRight, Dumbbell,
   Flame, Footprints, Moon, Plus, RotateCcw, Settings2, Target,
   TrendingUp, Trophy, Upload, Download, LogIn, LogOut,
-  Droplets, Salad, BookOpen, Camera, Brain, Minus, ListChecks
+  Droplets, Salad, BookOpen, Camera, Brain, Minus, ListChecks, Eye
 } from "lucide-react";
 import "./styles.css";
 
@@ -101,18 +101,107 @@ function Login({onLogin}) {
   </div>;
 }
 
+// --- Shared storage (see api/data.js). Each user saves only their own participant's slice. ---
+const API = "/api/data";
+const POLL_MS = 20000;
+const sliceOf = (d, p) => ({ name: d.names[p], records: d.records[p], weights: d.weights[p] });
+const withSlice = (d, p, s) => {
+  const n = structuredClone(d);
+  if (s.name?.trim()) n.names[p] = s.name;
+  n.records[p] = s.records || {};
+  n.weights[p] = s.weights || {};
+  return n;
+};
+const hasData = (s) => Object.keys(s.records || {}).length > 0 || Object.keys(s.weights || {}).length > 0;
+async function fetchPeople() {
+  const res = await fetch(API, { cache: "no-store" });
+  if (!res.ok) throw new Error(`Load failed (${res.status})`);
+  const body = await res.json();
+  if (!Array.isArray(body.people)) throw new Error("Unexpected response");
+  return body.people;
+}
+
 function App({user, onLogout}) {
+  const me = USERS[user];
   const [data, setData] = useState(() => {
     try { return withDefaultNames({ ...makeInitial(), ...JSON.parse(localStorage.getItem(KEY) || "{}") }); }
     catch { return makeInitial(); }
   });
   const [selectedDay, setSelectedDay] = useState(0);
-  const [person, setPerson] = useState(USERS[user]);
+  const [person, setPerson] = useState(me);
   const [tab, setTab] = useState("overview");
   const [toast, setToast] = useState("");
+  // loading → synced / saving / offline (API unreachable: data stays on this device) / error (save failed)
+  const [sync, setSync] = useState("loading");
+  const loaded = useRef(false);
+  const lastSaved = useRef(null);
+  const [retry, setRetry] = useState(0);
   const importRef = useRef(null);
+  const readOnly = person !== me;
 
   useEffect(() => { localStorage.setItem(KEY, JSON.stringify(data)); }, [data]);
+
+  // Load shared data. Shared data wins; if the server has nothing for me yet, keep (and upload) what this
+  // browser has. Later refreshes always take my partner's latest, and take mine too (e.g. logged on another
+  // device) unless I have edits here that haven't been saved yet.
+  // Runs on start, every POLL_MS, and when the tab regains focus (which also retries after being offline).
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = () => {
+      if (document.hidden) return;
+      fetchPeople().then(people => {
+        if (cancelled) return;
+        if (loaded.current) {
+          setData(d => {
+            let n = people.reduce((acc, s, p) => (p !== me && s ? withSlice(acc, p, s) : acc), d);
+            if (people[me] && JSON.stringify(sliceOf(d, me)) === lastSaved.current) {
+              n = withSlice(n, me, people[me]);
+              lastSaved.current = JSON.stringify(sliceOf(n, me));
+            }
+            return n;
+          });
+          return;
+        }
+        setData(d => {
+          let n = d;
+          people.forEach((s, p) => { if (s && (p !== me || hasData(s) || !hasData(sliceOf(d, p)))) n = withSlice(n, p, s); });
+          if (people[me] && (hasData(people[me]) || !hasData(sliceOf(d, me)))) lastSaved.current = JSON.stringify(sliceOf(n, me));
+          return n;
+        });
+        loaded.current = true;
+        setSync("synced");
+      }).catch(() => { if (!cancelled && !loaded.current) setSync("offline"); });
+    };
+    refresh();
+    const id = setInterval(refresh, POLL_MS);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { cancelled = true; clearInterval(id); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };
+  }, [me]);
+
+  // Save my slice shortly after it changes.
+  useEffect(() => {
+    if (!loaded.current) return;
+    const body = JSON.stringify(sliceOf(data, me));
+    if (body === lastSaved.current) return;
+    setSync("saving");
+    const t = setTimeout(async () => {
+      try {
+        const res = await fetch(`${API}?user=${encodeURIComponent(user)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body });
+        if (!res.ok) throw new Error();
+        lastSaved.current = body;
+        setSync("synced");
+      } catch { setSync("error"); }
+    }, 700);
+    return () => clearTimeout(t);
+  }, [data, me, user, retry]);
+  // Retry a failed save after a short wait.
+  useEffect(() => {
+    if (sync !== "error") return;
+    const t = setTimeout(() => setRetry(r => r + 1), 10000);
+    return () => clearTimeout(t);
+  }, [sync]);
+
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(""), 2200);
@@ -175,16 +264,18 @@ function App({user, onLogout}) {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      try { const parsed=JSON.parse(reader.result); if (!parsed.records || !parsed.names) throw new Error(); setData(parsed); setToast("Backup imported"); }
+      // Only your own participant's data is restored; your partner's comes from the shared store.
+      try { const parsed=JSON.parse(reader.result); if (!parsed.records?.[me] || !parsed.names) throw new Error(); setData(d => withSlice(d, me, sliceOf(parsed, me))); setToast("Backup imported"); }
       catch { setToast("That backup file is not valid"); }
     };
     reader.readAsText(file);
   };
   const reset = () => {
-    if (confirm("Reset all challenge data on this browser? Export a backup first if needed.")) {
-      setData(makeInitial()); setSelectedDay(0); setToast("Challenge data reset");
+    if (confirm(`Reset all of ${data.names[me]}'s challenge data? This can't be undone, so export a backup first if needed.`)) {
+      setData(d => withSlice(d, me, { name: d.names[me], records: {}, weights: {} })); setSelectedDay(0); setToast("Your challenge data was reset");
     }
   };
+  const syncLabel = { loading: "Connecting…", synced: "Synced", saving: "Saving…", offline: "Offline: saved on this device only", error: "Couldn't save, retrying…" }[sync];
 
   const selectedRecord = getRecord(data,person,selectedDate);
   const week = Math.floor(selectedDay/7)+1;
@@ -224,28 +315,30 @@ function App({user, onLogout}) {
       </section>
 
       <div className="person-switch">
-        {data.names.map((name,p)=><button key={p} className={`person-tab ${person===p?"selected":""}`} onClick={()=>setPerson(p)}><span className={`person-dot dot-${p}`}></span>{name || DEFAULT_NAMES[p]}</button>)}
-        <button className="edit-name" onClick={()=>{const n=prompt("Enter participant name",data.names[person]); if(n?.trim()) rename(person,n.trim());}}><Settings2 size={15}/> Edit name</button>
+        {data.names.map((name,p)=><button key={p} className={`person-tab ${person===p?"selected":""}`} onClick={()=>setPerson(p)}><span className={`person-dot dot-${p}`}></span>{name || DEFAULT_NAMES[p]}{p===me && <small className="you-tag">you</small>}</button>)}
+        {readOnly
+          ? <span className="view-only-tag"><Eye size={14}/> Viewing only</span>
+          : <button className="edit-name" onClick={()=>{const n=prompt("Enter participant name",data.names[me]); if(n?.trim()) rename(me,n.trim());}}><Settings2 size={15}/> Edit name</button>}
       </div>
 
-      {tab==="overview" && <Overview data={data} stats={stats} selectedDay={selectedDay} setSelectedDay={setSelectedDay} setTab={setTab} person={person}/>}
-      {tab==="tracker" && <Tracker person={person} data={data} selectedDay={selectedDay} setSelectedDay={setSelectedDay} updateRecord={updateRecord} toggleActivity={toggleActivity} setHabit={setHabit} selectedDate={selectedDate} selectedRecord={selectedRecord} week={week} weekDays={weekDays} setWeight={setWeight}/>}
+      {tab==="overview" && <Overview data={data} stats={stats} selectedDay={selectedDay} setSelectedDay={setSelectedDay} setTab={setTab} person={person} readOnly={readOnly}/>}
+      {tab==="tracker" && <Tracker person={person} data={data} selectedDay={selectedDay} setSelectedDay={setSelectedDay} updateRecord={updateRecord} toggleActivity={toggleActivity} setHabit={setHabit} readOnly={readOnly} selectedDate={selectedDate} selectedRecord={selectedRecord} week={week} weekDays={weekDays} setWeight={setWeight}/>}
       {tab==="progress" && <Progress data={data} stats={stats} person={person}/>}
 
-      <footer className="footer"><span>{APP_NAME.toUpperCase()}</span><span>Saved automatically in this browser</span><button onClick={reset}><RotateCcw size={13}/> Reset data</button></footer>
+      <footer className="footer"><span>{APP_NAME.toUpperCase()}</span><span className={`sync-status sync-${sync}`}><i></i>{syncLabel}</span><button onClick={reset}><RotateCcw size={13}/> Reset data</button></footer>
     </main>
     {toast && <div className="toast"><Check size={16}/>{toast}</div>}
   </div>;
 }
 
-function Overview({data,stats,selectedDay,setSelectedDay,setTab,person}) {
+function Overview({data,stats,selectedDay,setSelectedDay,setTab,person,readOnly}) {
   const s=stats[person];
   const bars=s.weekly;
   const max=Math.max(7,...bars);
   const daysSoFar=Math.min(TOTAL_DAYS,Math.max(1,dayIndex(iso(new Date()))+1));
   const rows=[{key:"workout",label:"Workout",icon:Dumbbell,days:s.workoutDays+s.restDays},...HABITS.map(h=>({key:h.key,label:h.label,icon:h.icon,days:s.habitDays[h.key]}))];
   return <div className="content">
-    <div className="section-heading"><div><h2>At a glance</h2><p>Your challenge snapshot for {data.names[person]}</p></div><button className="primary-btn" onClick={()=>setTab("tracker")}><Plus size={16}/> Log today</button></div>
+    <div className="section-heading"><div><h2>At a glance</h2><p>Your challenge snapshot for {data.names[person]}</p></div><button className="primary-btn" onClick={()=>setTab("tracker")}><Plus size={16}/> {readOnly?"View daily log":"Log today"}</button></div>
     <div className="stats-grid">
       <Stat icon={<Trophy/>} label="Challenge progress" value={`${s.progress}%`} sub={`${s.completed} of 75 days fully complete`} tone="purple"/>
       <Stat icon={<Flame/>} label="Current streak" value={`${s.streak} ${s.streak===1?"day":"days"}`} sub="Consecutive days with every goal met" tone="orange"/>
@@ -293,18 +386,19 @@ function HabitControl({habit,value,onChange}) {
   </div>;
 }
 
-function Tracker({person,data,selectedDay,setSelectedDay,updateRecord,toggleActivity,setHabit,selectedDate,selectedRecord,week,weekDays,setWeight}) {
+function Tracker({person,data,selectedDay,setSelectedDay,updateRecord,toggleActivity,setHabit,readOnly,selectedDate,selectedRecord,week,weekDays,setWeight}) {
   const r=selectedRecord, met=goalsMet(r), complete=met===TOTAL_GOALS;
   const goals=[{label:"Workout",ok:workoutMet(r)},...HABITS.map(h=>({label:h.optional?`${h.label} (optional)`:h.label,ok:habitMet(h,r.habits[h.key])}))];
   return <div className="content">
     <div className="tracker-top">
-      <div><div className="eyebrow">WEEK {week} · DAY {selectedDay+1} OF 75</div><h2>{fmt(selectedDate,{weekday:"long",day:"numeric",month:"long"})}</h2><p>Hit every goal below and the day is marked complete automatically.</p></div>
+      <div><div className="eyebrow">WEEK {week} · DAY {selectedDay+1} OF 75</div><h2>{fmt(selectedDate,{weekday:"long",day:"numeric",month:"long"})}</h2><p>{readOnly?"A day is complete once every required goal is met.":"Hit every goal below and the day is marked complete automatically."}</p></div>
       <div className="day-arrows"><button className="icon-button" disabled={selectedDay===0} onClick={()=>setSelectedDay(v=>Math.max(0,v-1))}><ChevronLeft/></button><button className="icon-button" disabled={selectedDay===74} onClick={()=>setSelectedDay(v=>Math.min(74,v+1))}><ChevronRight/></button></div>
     </div>
     <div className="panel week-strip">
       {weekDays.map(i=><button key={i} className={`week-day ${i===selectedDay?"active":""} ${isComplete(getRecord(data,person,addDays(START,i)))?"has-log":""}`} onClick={()=>setSelectedDay(i)}><span>{parseISO(addDays(START,i)).toLocaleDateString("en-IN",{weekday:"short"})}</span><b>{parseISO(addDays(START,i)).getDate()}</b><i></i></button>)}
     </div>
-    <div className="tracker-layout">
+    {readOnly && <div className="read-only-note"><Eye size={15}/> You're viewing {data.names[person]}'s log. Only they can change it.</div>}
+    <div className={`tracker-layout ${readOnly?"read-only":""}`} inert={readOnly ? "" : undefined}>
       <div className="left-stack">
         <div className="panel activity-panel">
           <div className="panel-head"><div><h3>Workout</h3><p>Select every activity you did. Rest and active recovery count too.</p></div><span className="soft-tag">{r.activities.length} selected</span></div>

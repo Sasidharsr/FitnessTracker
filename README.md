@@ -25,5 +25,13 @@ npm run dev
 
 You can also install the deployed site as an app from your browser's menu ("Install app" / "Create shortcut"). This is a web app with a desktop-friendly layout, not a native Windows/macOS executable.
 
-## Data note
-This starter version saves data in the browser's localStorage. It does not automatically sync between two different devices or users. For shared live syncing, add a database/authentication layer such as Supabase or Firebase.
+## Shared data
+Both participants' logs are stored online so each of you can see the other's progress. Each person can only edit their own log; the other person's tab is view-only.
+
+Storage is an Upstash Redis database behind the `api/data.js` serverless function. To set it up on Vercel:
+1. In the Vercel project, open **Storage → Create Database → Upstash (Redis)** and connect it to this project. Vercel adds the `KV_REST_API_URL` and `KV_REST_API_TOKEN` environment variables.
+2. Redeploy.
+
+If the database isn't reachable (or when running `npm run dev`, which has no API), the app falls back to saving in the browser and shows "Offline" in the footer. The first time you open the connected app, anything already logged in that browser is uploaded.
+
+The login is a username only, with no password, so anyone with the link who knows a username can view or edit that person's log.
